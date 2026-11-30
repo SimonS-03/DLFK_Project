@@ -1,0 +1,10 @@
+data/raw/*
+*.tgz
+data/raw
+*.pt
+.env
+*.env
+.__pycache__
+jpg/*
+*.mat
+*.jpg
