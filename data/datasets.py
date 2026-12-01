@@ -565,6 +565,7 @@ def compute_channel_stats(
     return tuple(mean.tolist()), tuple(std.tolist())
 
 if __name__ == "__main__":
+    
     flowers = get_dataset("flowers102", split="val", normalize=False)
     img, label = flowers[0]
     plt.imshow(img.permute(1, 2, 0))
