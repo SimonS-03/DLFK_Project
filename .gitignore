@@ -8,3 +8,4 @@ data/raw
 jpg/*
 *.mat
 *.jpg
+venv
