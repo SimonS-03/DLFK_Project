@@ -1,0 +1,11 @@
+web_search = "disabled"
+sandbox_mode = "workspace-write"
+approval_policy = "never"
+
+[sandbox_workspace_write]
+network_access = false
+
+[features]
+apps = false
+memories = false
+remote_plugin = false
