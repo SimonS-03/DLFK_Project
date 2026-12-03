@@ -9,3 +9,4 @@ jpg/*
 *.mat
 *.jpg
 venv
+/models/pretrained_models/

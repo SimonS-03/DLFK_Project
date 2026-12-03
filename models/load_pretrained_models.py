@@ -14,6 +14,7 @@ from timm.data import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 
 __all__ = ["load_model"]
 
+_DEFAULT_MODELS_DIR = Path(__file__).resolve().parent / "pretrained_models"
 _MEDMNIST_CLASSES = {
     "bloodmnist": 8,
     "pathmnist": 9,
@@ -88,7 +89,7 @@ def _dataloader_kwargs(config: dict, *, imagenet: bool) -> dict:
 def load_model(
     dataset_name: str,
     *,
-    models_dir: str | Path = "models",
+    models_dir: str | Path = _DEFAULT_MODELS_DIR,
     allow_download: bool = False,
     device: str | torch.device = "cpu",
 ) -> tuple[torch.nn.Module, dict, dict]:
@@ -96,7 +97,8 @@ def load_model(
 
     Args:
         dataset_name: ImageNet, BloodMNIST, PathMNIST, DermaMNIST, or RetinaMNIST.
-        models_dir: Hugging Face cache directory. Each repository stores files
+        models_dir: Hugging Face cache directory, defaulting to
+            `models/pretrained_models/`. Each repository stores files
             under `models--<owner>--<repo>/snapshots/<commit>/` and selects
             the commit through `models--<owner>--<repo>/refs/main`.
         allow_download: Fetch missing files from the Hub when true.
