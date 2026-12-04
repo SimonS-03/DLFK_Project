@@ -1,8 +1,9 @@
 """Callable RGB PIL transforms for the evaluation suppression hook."""
 
+import math
 import random
 
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageFilter
 
 
 class _PatchTransform:
@@ -12,7 +13,7 @@ class _PatchTransform:
         self.grid_size = grid_size
 
     def _boxes(self, image: Image.Image) -> list[tuple[int, int, int, int]]:
-        # Center equal-sized patches and leave any leftover border pixels intact.
+        # Center the equal-sized grid within the image.
         width, extra_x = divmod(image.width, self.grid_size)
         height, extra_y = divmod(image.height, self.grid_size)
         if not width or not height:
@@ -26,7 +27,11 @@ class _PatchTransform:
 
 
 class PatchShuffle(_PatchTransform):
-    """Randomly permute the patches of a grid_size × grid_size grid."""
+    """Project variant: shuffle a centered divisible crop, then resize if needed.
+
+    The grid permutation moves at least one patch when possible. Individual
+    patches can stay in place. Resizing uses bilinear interpolation.
+    """
 
     def __call__(self, image: Image.Image) -> Image.Image:
         boxes = self._boxes(image)
@@ -36,21 +41,29 @@ class PatchShuffle(_PatchTransform):
         while sources == boxes:
             random.shuffle(sources)
 
-        output = image.copy()
+        left, top = boxes[0][:2]
+        right, bottom = boxes[-1][2:]
+        output = Image.new(image.mode, (right - left, bottom - top))
         for source, target in zip(sources, boxes):
-            output.paste(image.crop(source), target)
+            output.paste(image.crop(source), (target[0] - left, target[1] - top))
+        if output.size != image.size:
+            output = output.resize(image.size, Image.Resampling.BILINEAR)
         return output
 
 
 class PatchRotation(_PatchTransform):
-    """Use random right-angle turns for square patches and 180° for rectangles."""
+    """Independently sample right-angle turns, including 0°, within each patch.
+
+    Rectangular patches use 0° or 180° so they still fit their original slots.
+    """
 
     def __call__(self, image: Image.Image) -> Image.Image:
         boxes = self._boxes(image)
         x0, y0, x1, y1 = boxes[0]
-        turns = (Image.Transpose.ROTATE_180,)
+        turns = (None, Image.Transpose.ROTATE_180)
         if x1 - x0 == y1 - y0:
             turns = (
+                None,
                 Image.Transpose.ROTATE_90,
                 Image.Transpose.ROTATE_180,
                 Image.Transpose.ROTATE_270,
@@ -58,12 +71,18 @@ class PatchRotation(_PatchTransform):
 
         output = image.copy()
         for box in boxes:
-            output.paste(image.crop(box).transpose(random.choice(turns)), box)
+            turn = random.choice(turns)
+            if turn is not None:
+                output.paste(image.crop(box).transpose(turn), box)
         return output
 
 
 class BilateralFilter:
-    """Smooth textures while preserving edges. Diameter and sigma_space are in pixels."""
+    """Smooth textures using a neighborhood of diameter pixels.
+
+    sigma_color controls weighting by color difference, and sigma_space
+    controls weighting by distance in pixels.
+    """
 
     def __init__(
         self, diameter: int = 5, sigma_color: float = 50, sigma_space: float = 5
@@ -85,28 +104,70 @@ class BilateralFilter:
 
 
 class GaussianBlur:
-    """Blur with a Gaussian standard deviation of radius pixels."""
+    """Use OpenCV with an odd kernel size, or Pillow for radius-only calls.
 
-    def __init__(self, radius: float = 2.0) -> None:
-        if radius < 0:
-            raise ValueError("radius must be nonnegative")
-        self._filter = ImageFilter.GaussianBlur(radius)
+    If sigma is omitted or zero, OpenCV derives it from the kernel size.
+    """
+
+    def __init__(
+        self, radius: float | None = None, *, kernel_size: int | None = None,
+        sigma: float | None = None,
+    ) -> None:
+        self.kernel_size = kernel_size
+        self.sigma = 0.0 if sigma is None else sigma
+        if kernel_size is None:
+            if sigma is not None:
+                raise ValueError("sigma requires kernel_size")
+            radius = 2.0 if radius is None else radius
+            if radius < 0:
+                raise ValueError("radius must be nonnegative")
+            self._filter = ImageFilter.GaussianBlur(radius)
+        else:
+            if radius is not None:
+                raise ValueError("radius and kernel_size cannot be combined")
+            if not isinstance(kernel_size, int) or kernel_size < 1 or kernel_size % 2 == 0:
+                raise ValueError("kernel_size must be a positive odd integer")
+            if not math.isfinite(self.sigma) or self.sigma < 0:
+                raise ValueError("sigma must be finite and nonnegative")
 
     def __call__(self, image: Image.Image) -> Image.Image:
-        return image.filter(self._filter)
+        if self.kernel_size is None:
+            return image.filter(self._filter)
+
+        import cv2
+        import numpy as np
+
+        kernel = (self.kernel_size, self.kernel_size)
+        return Image.fromarray(cv2.GaussianBlur(np.asarray(image), kernel, self.sigma))
 
 
 class Grayscale:
-    """Convert to luminance and replicate it across three RGB channels."""
+    """Blend the original RGB image with three-channel grayscale at strength alpha."""
+
+    def __init__(self, alpha: float = 1.0) -> None:
+        if not 0 <= alpha <= 1:
+            raise ValueError("alpha must be between 0 and 1")
+        self.alpha = alpha
 
     def __call__(self, image: Image.Image) -> Image.Image:
-        return ImageOps.grayscale(image).convert("RGB")
+        if self.alpha == 0:
+            return image
+
+        import cv2
+        import numpy as np
+
+        pixels = np.asarray(image)
+        gray = cv2.cvtColor(pixels, cv2.COLOR_RGB2GRAY)
+        gray_rgb = cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
+        if self.alpha < 1:
+            gray_rgb = cv2.addWeighted(pixels, 1 - self.alpha, gray_rgb, self.alpha, 0)
+        return Image.fromarray(gray_rgb)
 
 
 class ChannelShuffle:
-    """Apply one random non-identity RGB channel permutation to the whole image."""
+    """Uniformly sample one of the six RGB orders for the whole image."""
 
-    _orders = ((0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0))
+    _orders = ((0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0))
 
     def __call__(self, image: Image.Image) -> Image.Image:
         channels = image.split()
