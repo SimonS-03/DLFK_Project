@@ -51,6 +51,27 @@ class PatchShuffle(_PatchTransform):
         return output
 
 
+class PatchShuffle_Like_Paper(_PatchTransform):
+    """Shuffle patches of identical dimensions across a full-image grid."""
+
+    def __call__(self, image: Image.Image) -> Image.Image:
+        x_edges = [i * image.width // self.grid_size for i in range(self.grid_size + 1)]
+        y_edges = [i * image.height // self.grid_size for i in range(self.grid_size + 1)]
+        groups: dict[tuple[int, int], list[tuple[int, int, int, int]]] = {}
+        for top, bottom in zip(y_edges, y_edges[1:]):
+            for left, right in zip(x_edges, x_edges[1:]):
+                size = (right - left, bottom - top)
+                groups.setdefault(size, []).append((left, top, right, bottom))
+
+        output = image.copy()
+        for targets in groups.values():
+            sources = targets.copy()
+            random.shuffle(sources)
+            for source, target in zip(sources, targets):
+                output.paste(image.crop(source), target)
+        return output
+
+
 class PatchRotation(_PatchTransform):
     """Independently sample right-angle turns, including 0°, within each patch.
 
