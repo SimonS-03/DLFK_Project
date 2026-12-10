@@ -12,7 +12,7 @@ from huggingface_hub.errors import LocalEntryNotFoundError
 from safetensors.torch import load_file
 from timm.data import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
 
-__all__ = ["load_model"]
+__all__ = ["MEDMNIST_CHECKPOINT_DATASETS", "load_model"]
 
 _DEFAULT_MODELS_DIR = Path(__file__).resolve().parent / "pretrained_models"
 _MEDMNIST_CLASSES = {
@@ -21,6 +21,7 @@ _MEDMNIST_CLASSES = {
     "dermamnist": 7,
     "retinamnist": 5,
 }
+MEDMNIST_CHECKPOINT_DATASETS = tuple(_MEDMNIST_CLASSES)
 _CHECKPOINT_FILES = ("config.json", "model.safetensors")
 
 
