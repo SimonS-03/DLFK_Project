@@ -8,3 +8,8 @@ data/raw
 jpg/*
 *.mat
 *.jpg
+venv
+/models/pretrained_models/
+.DS_Store
+__pycache__/
+*.pyc
