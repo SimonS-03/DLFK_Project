@@ -1,0 +1,95 @@
+{
+  "dataset": "retinamnist",
+  "architecture": "resnet50",
+  "num_classes": 5,
+  "initialization": {
+    "mode": "scratch"
+  },
+  "training_preprocessing": {
+    "color_mode": "RGB",
+    "random_resized_crop": {
+      "size": [
+        224,
+        224
+      ],
+      "scale": [
+        0.3,
+        1.0
+      ],
+      "ratio": [
+        0.75,
+        1.3333333333333333
+      ],
+      "interpolation": "bilinear",
+      "antialias": true
+    },
+    "horizontal_flip_probability": 0.5,
+    "normalize": true,
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  },
+  "evaluation_preprocessing": {
+    "image_size": 224,
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ],
+    "normalize": true,
+    "center_crop": false,
+    "color_mode": "RGB",
+    "resize": {
+      "size": [
+        224,
+        224
+      ],
+      "interpolation": "bilinear",
+      "antialias": true
+    },
+    "center_crop_size": null
+  },
+  "normalization_source": "dataset_registry",
+  "data_root": "/content/DLFK_Project/data/raw",
+  "training_split": "train",
+  "validation_split": "val",
+  "training_seed": 42,
+  "split_seed": 42,
+  "device": "cuda",
+  "epochs": 50,
+  "batch_size": 64,
+  "num_workers": 0,
+  "loss": "CrossEntropyLoss",
+  "optimizer": {
+    "name": "AdamW",
+    "lr": 0.001,
+    "weight_decay": 1e-05
+  },
+  "scheduler": {
+    "name": "CosineAnnealingWarmRestarts",
+    "T_0": 10,
+    "T_mult": 1,
+    "eta_min": 0.0,
+    "interval": "fractional_epoch"
+  },
+  "checkpoint_metric": "validation_macro_accuracy_present_classes",
+  "smoke_test": false,
+  "synthetic_data": false,
+  "batch_limit_per_split": null,
+  "versions": {
+    "torch": "2.14.1+cu130",
+    "timm": "1.0.9"
+  }
+}
