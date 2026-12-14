@@ -1,4 +1,4 @@
-"""Load pretrained classifiers and return their checkpoint and input metadata."""
+"""Load published or locally trained classifiers and their input metadata."""
 
 from __future__ import annotations
 
@@ -87,26 +87,66 @@ def _dataloader_kwargs(config: dict, *, imagenet: bool) -> dict:
     }
 
 
+def _load_trained_model(
+    dataset: str, directory: Path, device: str | torch.device,
+) -> tuple[torch.nn.Module, dict, dict]:
+    from data.datasets import get_dataset_info
+
+    info = get_dataset_info(dataset)
+    config_path = directory / "config.json"
+    weights_path = directory / "model.safetensors"
+    with config_path.open(encoding="utf-8") as file:
+        config = json.load(file)
+    if config["dataset"] != dataset:
+        raise ValueError(f"Checkpoint at {directory} is for {config['dataset']}; requested {dataset}.")
+    if info.task != "multiclass" or config["num_classes"] != info.num_classes:
+        raise ValueError(f"Checkpoint at {directory} does not match the single-label registry entry for {dataset}.")
+
+    preprocess = config["evaluation_preprocessing"]
+    dataloader_kwargs = {
+        "image_size": preprocess["image_size"],
+        "mean": tuple(preprocess["mean"]),
+        "std": tuple(preprocess["std"]),
+        "center_crop": preprocess["center_crop"],
+        "normalize": preprocess["normalize"],
+    }
+    model = timm.create_model(config["architecture"], pretrained=False, num_classes=info.num_classes)
+    model.load_state_dict(load_file(weights_path), strict=True)
+    metadata = {
+        "architecture": config["architecture"],
+        "num_classes": info.num_classes,
+        "config_path": str(config_path),
+        "weights_path": str(weights_path),
+        "initialization": config["initialization"],
+        "training_augmentation": config["training_preprocessing"],
+    }
+    return model.to(device).eval(), metadata, dataloader_kwargs
+
+
 def load_model(
     dataset_name: str,
     *,
     models_dir: str | Path = _DEFAULT_MODELS_DIR,
     allow_download: bool = False,
     device: str | torch.device = "cpu",
+    checkpoint_dir: str | Path | None = None,
 ) -> tuple[torch.nn.Module, dict, dict]:
-    """Load the selected dataset's pretrained classifier in evaluation mode.
+    """Load the selected dataset's classifier in evaluation mode.
 
     Args:
-        dataset_name: ImageNet, BloodMNIST, PathMNIST, DermaMNIST, or RetinaMNIST.
+        dataset_name: A registered single-label dataset for local runs.
+            Published defaults cover ImageNet and the four MedMNIST classifiers.
         models_dir: Hugging Face cache directory, defaulting to
             `models/pretrained_models/`. Each repository stores files
             under `models--<owner>--<repo>/snapshots/<commit>/` and selects
             the commit through `models--<owner>--<repo>/refs/main`.
         allow_download: Fetch missing files from the Hub when true.
         device: PyTorch device for the returned model.
+        checkpoint_dir: Local training run containing config.json and the best
+            validation weights in model.safetensors. Defaults to the published checkpoint.
 
     Returns:
-        A tuple of the model, checkpoint metadata (including the Hub commit),
+        A tuple of the model, checkpoint metadata (including the Hub commit for published checkpoints),
         and keyword arguments to unpack into `get_dataloader(dataset_name, **kwargs)`.
 
     Raises:
@@ -115,6 +155,9 @@ def load_model(
         RuntimeError: The checkpoint weights do not match the model.
     """
     dataset = dataset_name.lower()
+    if checkpoint_dir is not None:
+        return _load_trained_model(dataset, Path(checkpoint_dir).expanduser().resolve(), device)
+
     imagenet = dataset == "imagenet"
     if imagenet:
         architecture = "resnet50.tv_in1k"
