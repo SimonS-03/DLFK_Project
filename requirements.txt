@@ -8,3 +8,4 @@ Pillow
 matplotlib
 numpy
 opencv-python-headless>=4.10,<4.12
+scikit-image

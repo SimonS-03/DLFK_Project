@@ -194,3 +194,84 @@ class ChannelShuffle:
         channels = image.split()
         r, g, b = random.choice(self._orders)
         return Image.merge("RGB", (channels[r], channels[g], channels[b]))
+
+
+class SinusoidalWarp:
+    """Continuously warp image shape using a smooth sinusoidal displacement.
+
+    Backward-maps output coordinates (x, y) to source coordinates:
+        x_in = x + amplitude * sin(2*pi*y / period + phase) * sin(pi*x / (W - 1))
+        y_in = y  (or the symmetric vertical warp when two_dimensional=True)
+
+    When phase is None, a uniform random phase in [0, 2*pi) is sampled per call
+    using Python's random module (respecting random.seed).
+    """
+
+    _interpolations = ("linear", "cubic", "lanczos")
+
+    def __init__(
+        self,
+        amplitude: float = 16.0,
+        period: float = 112.0,
+        phase: float | None = None,
+        interpolation: str = "cubic",
+        two_dimensional: bool = False,
+    ) -> None:
+        if not math.isfinite(amplitude) or amplitude < 0:
+            raise ValueError("amplitude must be finite and nonnegative")
+        if not math.isfinite(period) or period <= 0:
+            raise ValueError("period must be finite and positive")
+        if phase is not None and not math.isfinite(phase):
+            raise ValueError("phase must be finite or None")
+        if interpolation not in self._interpolations:
+            raise ValueError(f"interpolation must be one of {self._interpolations}")
+        self.amplitude = float(amplitude)
+        self.period = float(period)
+        self.phase = None if phase is None else float(phase)
+        self.interpolation = interpolation
+        self.two_dimensional = bool(two_dimensional)
+
+    def __call__(self, image: Image.Image) -> Image.Image:
+        if self.amplitude == 0:
+            return image
+
+        import cv2
+        import numpy as np
+
+        interp_flags = {
+            "linear": cv2.INTER_LINEAR,
+            "cubic": cv2.INTER_CUBIC,
+            "lanczos": cv2.INTER_LANCZOS4,
+        }
+
+        pixels = np.asarray(image)
+        height, width = pixels.shape[:2]
+        if width < 2 or height < 2:
+            return image
+
+        phi_x = random.uniform(0.0, 2.0 * math.pi) if self.phase is None else self.phase
+
+        x = np.arange(width, dtype=np.float32)
+        y = np.arange(height, dtype=np.float32)
+        grid_x, grid_y = np.meshgrid(x, y)
+
+        envelope_x = np.sin(math.pi * grid_x / (width - 1))
+        wave_x = np.sin((2.0 * math.pi * grid_y) / self.period + phi_x)
+        map_x = (grid_x + self.amplitude * wave_x * envelope_x).astype(np.float32)
+
+        if self.two_dimensional:
+            phi_y = random.uniform(0.0, 2.0 * math.pi) if self.phase is None else self.phase
+            envelope_y = np.sin(math.pi * grid_y / (height - 1))
+            wave_y = np.sin((2.0 * math.pi * grid_x) / self.period + phi_y)
+            map_y = (grid_y + self.amplitude * wave_y * envelope_y).astype(np.float32)
+        else:
+            map_y = grid_y
+
+        warped = cv2.remap(
+            pixels,
+            map_x,
+            map_y,
+            interpolation=interp_flags[self.interpolation],
+            borderMode=cv2.BORDER_REFLECT_101,
+        )
+        return Image.fromarray(warped)

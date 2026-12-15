@@ -19,6 +19,7 @@ from suppressions.suppression_transforms import (
     BilateralFilter,
     Grayscale,
     PatchShuffle_Like_Paper,
+    SinusoidalWarp,
 )
 
 
@@ -26,6 +27,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 CONDITIONS = (
     ("shape", PatchShuffle_Like_Paper, "grid_size", [
         {"grid_size": size} for size in (2, 4, 6, 8, 10, 12)
+    ]),
+    ("shape_warp", SinusoidalWarp, "amplitude", [
+        {"amplitude": amp, "period": 112.0} for amp in (10, 20, 30, 40, 50, 60)
     ]),
     ("texture", BilateralFilter, "diameter", [
         {"diameter": diameter, "sigma_color": sigma_color, "sigma_space": 75}

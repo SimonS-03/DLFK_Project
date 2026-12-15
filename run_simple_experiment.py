@@ -18,6 +18,7 @@ from suppressions.suppression_transforms import (
     PatchRotation,
     PatchShuffle,
     PatchShuffle_Like_Paper,
+    SinusoidalWarp,
 )
 
 
@@ -25,6 +26,7 @@ SUPPRESSIONS = {
     "patch-shuffle": PatchShuffle,
     "patch-shuffle-like-paper": PatchShuffle_Like_Paper,
     "patch-rotation": PatchRotation,
+    "sinusoidal-warp": SinusoidalWarp,
     "bilateral-filter": BilateralFilter,
     "gaussian-blur": GaussianBlur,
     "grayscale": Grayscale,
