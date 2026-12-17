@@ -1,4 +1,4 @@
-"""Evaluate suppression sweeps on local ImageNet and MedMNIST splits."""
+"""Evaluate suppression sweeps on published and locally trained checkpoints."""
 
 import argparse
 import hashlib
@@ -24,6 +24,16 @@ from suppressions.suppression_transforms import (
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
+DEFAULT_TRAINED_MODELS_DIR = PROJECT_ROOT / "models" / "trained_models"
+TRAINED_CV_DATASETS = ("caltech101", "flowers102", "oxfordiiitpet", "stl10")
+DATASET_CHOICES = (
+    "imagenet",
+    *TRAINED_CV_DATASETS,
+    *MEDMNIST_CHECKPOINT_DATASETS,
+    "medmnist",
+    "trained",
+    "all",
+)
 CONDITIONS = (
     ("shape", PatchShuffle_Like_Paper, "grid_size", [
         {"grid_size": size} for size in (2, 4, 6, 8, 10, 12)
@@ -44,9 +54,22 @@ CONDITIONS = (
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--dataset", default="imagenet",
-        choices=("imagenet", *MEDMNIST_CHECKPOINT_DATASETS, "medmnist", "all"),
-        help="Choose one dataset, all MedMNIST datasets with local checkpoints, or both groups",
+        "--dataset", default=None,
+        choices=DATASET_CHOICES,
+        help=(
+            "Choose a dataset, 'medmnist' (published MedMNIST checkpoints), "
+            "'trained' (all checkpoints in --trained-models-dir), or 'all' "
+            "(published ImageNet + MedMNIST). Defaults to 'imagenet', or inferred "
+            "from --checkpoint-dir when provided."
+        ),
+    )
+    parser.add_argument(
+        "--checkpoint-dir", type=Path, default=None,
+        help="Path to a locally trained checkpoint directory (containing config.json and model.safetensors)",
+    )
+    parser.add_argument(
+        "--trained-models-dir", type=Path, default=DEFAULT_TRAINED_MODELS_DIR,
+        help="Directory containing locally trained checkpoint folders (default: models/trained_models)",
     )
     parser.add_argument(
         "--split", choices=("val", "test", "both"), default="val",
@@ -65,14 +88,22 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--device", default="mps", help="PyTorch device, such as cpu, mps, or cuda")
     parser.add_argument(
         "--data-root", type=Path, default=PROJECT_ROOT / "data" / "raw",
-        help="Directory containing imagenet/val and/or medmnist",
+        help="Directory containing datasets (imagenet/val, medmnist, flowers-102, etc.)",
     )
     parser.add_argument(
         "--results-root", type=Path, default=PROJECT_ROOT / "results",
         help="Directory under which <dataset>/<sweep_id> is created",
     )
     parser.add_argument("--subset-seed", type=int, default=42, help="Seed for image selection")
-    parser.add_argument("--suppression-seed", type=int, default=42, help="Seed for patch shuffle")
+    parser.add_argument("--suppression-seed", type=int, default=42, help="Seed for randomized suppressions")
+    parser.add_argument(
+        "--download", action="store_true",
+        help="Allow downloading torchvision/MedMNIST datasets if not already present under --data-root",
+    )
+    parser.add_argument(
+        "--allow-model-download", action="store_true",
+        help="Allow downloading published checkpoints from Hugging Face if not cached locally",
+    )
     parser.add_argument(
         "--square-resize", action="store_true",
         help="Resize directly to the checkpoint input dimensions",
@@ -86,9 +117,79 @@ def parse_args() -> argparse.Namespace:
         parser.error("--num-images must be at least 1")
     if args.batch_size < 1:
         parser.error("--batch-size must be at least 1")
+    if args.checkpoint_dir is None and args.dataset is None:
+        args.dataset = "imagenet"
+    if args.checkpoint_dir is not None and args.dataset in ("medmnist", "trained", "all"):
+        parser.error("--checkpoint-dir cannot be combined with a multi-dataset group")
     if args.split == "test" and args.dataset in ("imagenet", "all"):
-        parser.error("ImageNet uses validation. Select --dataset medmnist for test-only sweeps.")
+        parser.error("ImageNet uses validation. Select another dataset or --split both for test sweeps.")
     return args
+
+
+def _read_trained_dataset(checkpoint_dir: Path) -> str:
+    config_path = checkpoint_dir / "config.json"
+    if not config_path.is_file():
+        raise FileNotFoundError(f"Expected config.json under {checkpoint_dir}")
+    with config_path.open(encoding="utf-8") as file:
+        return str(json.load(file)["dataset"]).lower()
+
+
+def _discover_trained_checkpoints(trained_models_dir: Path) -> list[tuple[str, Path]]:
+    root = trained_models_dir.expanduser().resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"Trained models directory does not exist: {root}")
+    found: list[tuple[str, Path]] = []
+    for entry in sorted(root.iterdir()):
+        if entry.is_dir() and (entry / "config.json").is_file() and (entry / "model.safetensors").is_file():
+            found.append((_read_trained_dataset(entry), entry))
+    return found
+
+
+def _resolve_targets(args: argparse.Namespace) -> list[tuple[str, Path | None]]:
+    if args.checkpoint_dir is not None:
+        checkpoint_dir = args.checkpoint_dir.expanduser().resolve()
+        inferred = _read_trained_dataset(checkpoint_dir)
+        if args.dataset is not None and args.dataset != inferred:
+            raise SystemExit(
+                f"--checkpoint-dir {checkpoint_dir} is for '{inferred}', not '{args.dataset}'"
+            )
+        return [(inferred, checkpoint_dir)]
+
+    if args.dataset == "all":
+        return [(name, None) for name in ("imagenet", *MEDMNIST_CHECKPOINT_DATASETS)]
+    if args.dataset == "medmnist":
+        return [(name, None) for name in MEDMNIST_CHECKPOINT_DATASETS]
+    if args.dataset == "trained":
+        targets = _discover_trained_checkpoints(args.trained_models_dir)
+        if not targets:
+            raise SystemExit(f"No trained checkpoints found under {args.trained_models_dir}")
+        return targets
+    if args.dataset in TRAINED_CV_DATASETS:
+        matches = [
+            path for name, path in _discover_trained_checkpoints(args.trained_models_dir)
+            if name == args.dataset
+        ]
+        if len(matches) == 1:
+            return [(args.dataset, matches[0])]
+        if not matches:
+            raise SystemExit(
+                f"No trained checkpoint for '{args.dataset}' found under {args.trained_models_dir}. "
+                "Pass --checkpoint-dir explicitly."
+            )
+        raise SystemExit(
+            f"Multiple trained checkpoints for '{args.dataset}' found under {args.trained_models_dir}. "
+            "Pass --checkpoint-dir to pick one."
+        )
+    return [(args.dataset, None)]
+
+
+def _label_at(base, base_index: int) -> int:
+    for attr in ("labels", "_labels", "y", "targets"):
+        values = getattr(base, attr, None)
+        if values is not None:
+            value = values[base_index]
+            return int(value.item()) if hasattr(value, "item") else int(value)
+    raise AttributeError(f"Cannot extract labels from {type(base).__name__}")
 
 
 def sample_manifest(dataset, indices, data_root: Path) -> list[dict]:
@@ -98,7 +199,7 @@ def sample_manifest(dataset, indices, data_root: Path) -> list[dict]:
     for index in indices:
         base_index = index if dataset.indices is None else dataset.indices[index]
         if samples is None:
-            manifest.append({"index": index, "label": int(base.labels[base_index].item())})
+            manifest.append({"index": index, "label": _label_at(base, base_index)})
         else:
             path, label = samples[base_index]
             manifest.append({
@@ -107,6 +208,12 @@ def sample_manifest(dataset, indices, data_root: Path) -> list[dict]:
                 "label": label,
             })
     return manifest
+
+
+def checkpoint_identifier(checkpoint: dict) -> str:
+    if "repo_id" in checkpoint and "revision" in checkpoint:
+        return f"{checkpoint['repo_id']}@{checkpoint['revision']}"
+    return f"local/{Path(checkpoint['config_path']).parent.name}"
 
 
 def preprocessing_metadata(transform: transforms.Compose) -> dict:
@@ -130,16 +237,13 @@ def preprocessing_metadata(transform: transforms.Compose) -> dict:
 def main() -> None:
     args = parse_args()
     data_root = args.data_root.expanduser().resolve()
-    if args.dataset == "all":
-        datasets = ("imagenet", *MEDMNIST_CHECKPOINT_DATASETS)
-    elif args.dataset == "medmnist":
-        datasets = MEDMNIST_CHECKPOINT_DATASETS
-    else:
-        datasets = (args.dataset,)
 
-    for dataset_name in datasets:
+    for dataset_name, checkpoint_dir in _resolve_targets(args):
         model, checkpoint, dataset_kwargs = load_model(
-            dataset_name, device=args.device, allow_download=False
+            dataset_name,
+            device=args.device,
+            allow_download=args.allow_model_download,
+            checkpoint_dir=checkpoint_dir,
         )
         if args.square_resize:
             dataset_kwargs["center_crop"] = False
@@ -153,7 +257,7 @@ def main() -> None:
 def run_sweep(args, dataset_name, split, data_root, model, checkpoint, dataset_kwargs) -> None:
     started_at = datetime.now(timezone.utc)
     clean_dataset = get_dataset(
-        dataset_name, split=split, root=data_root, download=False, **dataset_kwargs
+        dataset_name, split=split, root=data_root, download=args.download, **dataset_kwargs
     )
     if args.full_split:
         indices = list(range(len(clean_dataset)))
@@ -189,7 +293,7 @@ def run_sweep(args, dataset_name, split, data_root, model, checkpoint, dataset_k
         "dataset": dataset_name,
         "split": split,
         "subset_id": subset_id,
-        "checkpoint_id": f"{checkpoint['repo_id']}@{checkpoint['revision']}",
+        "checkpoint_id": checkpoint_identifier(checkpoint),
         "device": args.device,
         "batch_size": args.batch_size,
         "preprocessing": preprocessing,
