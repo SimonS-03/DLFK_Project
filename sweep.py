@@ -109,6 +109,10 @@ def parse_args() -> argparse.Namespace:
         help="Resize directly to the checkpoint input dimensions",
     )
     parser.add_argument(
+        "--families", nargs="+", choices=tuple(family for family, *_ in CONDITIONS), default=None,
+        help="Suppression curve families to evaluate (default: all)",
+    )
+    parser.add_argument(
         "--smoke-test", action="store_true",
         help="Run the baseline and the first setting from each family",
     )
@@ -331,7 +335,10 @@ def run_sweep(args, dataset_name, split, data_root, model, checkpoint, dataset_k
         return run_id
 
     baseline_run_id = run_condition(clean_dataset, None, "none", {}, None, None)
+    selected_families = set(args.families) if args.families is not None else None
     for family, transform_class, x_axis, settings in CONDITIONS:
+        if selected_families is not None and family not in selected_families:
+            continue
         selected_settings = settings[:1] if args.smoke_test else settings
         for params in selected_settings:
             # Share the loaded images, labels, and index mapping across conditions.
